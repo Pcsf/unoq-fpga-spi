@@ -1,0 +1,202 @@
+#+TITLE: Setup from scratch: home (Arch Linux / Omarchy)
+
+The project lives on the Arch machine and is edited and committed there. The
+board receives it the same way anyone else does: as the release zip, built by
+=tools/make-release.sh= and installed by its =install.sh=. =tools/deploy.sh=
+does both in one step, so the board always runs a committed tree.
+
+Start point: a UNO Q that has finished its first-boot setup, whose =arduino=
+user password you know, connected to the Arch machine by USB-C.
+
+* Background: how the pieces talk
+
+- *USB-C* carries power plus two USB interfaces: ADB (a shell on the board's
+  Debian, the same mechanism Android phones use) and a CDC serial port
+  (=/dev/ttyACM0=). ADB needs no network and no keys, which makes it the
+  bootstrap path.
+- *Wi-Fi* gives the board internet. The app does not need it: the libraries
+  the first build would download ship in the zip (=offline/=). Wi-Fi is for
+  the work setup's ssh and for apt (an optional editor). The board ships
+  with no saved Wi-Fi.
+- *SSH* is what =tools/deploy.sh= uses. At home it runs through ADB
+  (=adb forward=), not over Wi-Fi, because many home routers isolate wireless
+  clients from each other: on the reference setup the board reached the router
+  and the internet, but neither machine could resolve the other's ARP entry.
+- *arduino-app-cli* on the board builds the sketch, flashes the MCU and runs
+  the Python side in a Docker container
+  (=ghcr.io/arduino/app-bricks/python-apps-base=). The Python side reaches the
+  MCU through the =arduino-router= service (the Bridge).
+
+* 1. Packages on the Arch machine
+
+#+begin_src bash
+sudo pacman -S --needed android-tools git openssh uv unzip
+#+end_src
+
+- =android-tools= provides =adb=.
+- =uv= runs the tests without installing pytest system-wide (=uvx pytest=).
+- =git= builds the release zip from the committed tree (=git archive=).
+
+No udev rule was needed on the reference machine: =adb devices= listed the
+board straight away. If it shows =no permissions=, install =android-udev=.
+
+* 2. Reach the board over USB
+
+#+begin_src bash
+adb devices -l        # expect one device, "usb:..."
+adb shell             # a shell as user arduino
+#+end_src
+
+Two ADB quirks on this board:
+
+- =adb shell= starts in =/=, not in the home directory. Use absolute paths or
+  =cd ~= first.
+- ADB sets =TMPDIR=/data/local/tmp= (an Android path that does not exist on
+  Debian). =arduino-cli= then fails with =stat /data/local/tmp: no such file or
+  directory=. Run =export TMPDIR=/tmp= first in any ADB session that builds.
+  SSH sessions are not affected.
+
+* 3. Put the board on Wi-Fi
+
+#+begin_src bash
+adb shell -t nmcli --ask dev wifi connect "<SSID>"
+#+end_src
+
+=--ask= prompts for the password, so it never lands in shell history. No sudo
+is needed. NetworkManager remembers every network it has joined, so also add
+the phone hotspot used at work (see =setup-work.org=) while you are here.
+
+Check: =adb shell hostname -I= shows an address besides =172.17.0.1= (Docker).
+
+* 4. Enable SSH on the board and install the board-side tools
+
+The SSH server is installed but disabled, and the board has no SSH host keys:
+=sshd-keygen.service= only runs on the first boot (=ConditionFirstBoot=yes=),
+so without keys =ssh.service= fails with =sshd: no hostkeys available=.
+Generate them, then enable the server. This needs the =arduino= password:
+
+#+begin_src bash
+adb shell -t 'sudo ssh-keygen -A && sudo systemctl enable --now ssh'
+adb shell -t 'sudo apt-get update && sudo apt-get install -y --no-install-recommends emacs-nox'
+#+end_src
+
+The factory package index is stale: without =apt-get update= most downloads
+fail with =404 Not Found=. =--no-install-recommends= keeps out a mail server
+(exim4) and database clients that =emacs-nox= recommends.
+
+On a board where the =arduino= password has expired, the first =sudo= asks
+for the current password and then forces a new one (it rejects short ones).
+
+=emacs-nox= is optional: an editor for changing the installed app at work
+(=nano= is preinstalled). The app itself needs nothing from apt.
+
+* 5. SSH over USB
+
+Add to =~/.ssh/config=:
+
+#+begin_example
+Host unoq
+    HostName localhost
+    Port 2222
+    User arduino
+    HostKeyAlias unoq
+#+end_example
+
+then forward the port and install your key (asks for the =arduino= password once):
+
+#+begin_src bash
+adb forward tcp:2222 tcp:22          # repeat after replugging or rebooting
+ssh-copy-id unoq
+#+end_src
+
+=HostKeyAlias= keeps the board's host key apart from anything else you may
+forward to =localhost:2222=. If your router does not isolate Wi-Fi clients,
+=HostName= can be the board's address instead and the forward is not needed.
+
+Check: =ssh unoq true= returns without a password prompt.
+
+* 6. The project folder
+
+Work in your git working copy of the project. Starting from a release zip
+instead, unzip it and turn it into a repository first, since the release
+tools build from the committed tree:
+
+#+begin_src bash
+unzip unoq-fpga-spi-<version>.zip && cd unoq-fpga-spi
+git init -q && git add -A && git commit -qm "start from release <version>"
+#+end_src
+
+A release zip leaves out the tests and these development tools, so keep a
+full working copy as the place you develop in.
+
+* 7. Edit, test, deploy
+
+#+begin_src bash
+uvx pytest            # on the Arch machine, from the repo root
+tools/deploy.sh       # commit first: it refuses a dirty tree
+ssh unoq 'arduino-app-cli app logs ~/ArduinoApps/unoq-fpga-spi --follow'
+#+end_src
+
+=deploy.sh= builds the release zip (=dist/unoq-fpga-spi-<commit>.zip=) from
+the committed tree, copies it to the board and runs its =install.sh=, exactly
+what a recipient of the zip does: it copies the app to
+=~/ArduinoApps/unoq-fpga-spi=, makes it the default app, compiles the sketch,
+flashes the MCU, starts the Python side and waits for the stream report. It
+takes about a minute. Another board: =BOARD_HOST=user@address tools/deploy.sh=.
+
+To hand the project to someone else, =tools/make-release.sh= builds the same
+zip on its own; the README's quick start is their whole procedure.
+
+App commands on the board (=arduino-app-cli= 0.6.6):
+
+| Command                                   | Does                                        |
+|-------------------------------------------+---------------------------------------------|
+| =arduino-app-cli app start <app_path>=    | build, flash, start                         |
+| =arduino-app-cli app stop <app_path>=     | stop (exits 0 if it was not running)        |
+| =arduino-app-cli app logs <app_path>=     | Python output (=--follow=, =--tail N=)      |
+| =arduino-app-cli app list=                | examples and apps in =~/ArduinoApps=        |
+
+=app ps= is not implemented in 0.6.6 (it panics). =arduino-cli monitor= does
+not show MCU output: it goes through the router.
+
+* Start the app at power-up (default app)
+
+After a power-up the sketch is still in the MCU's flash, but the Python side
+only runs if the app is the board's default app. =install.sh= (and so
+=deploy.sh=) sets it; to change it by hand:
+
+#+begin_src bash
+ssh unoq 'arduino-app-cli properties set default ~/ArduinoApps/unoq-fpga-spi'   # set
+ssh unoq arduino-app-cli properties set default none                          # unset
+ssh unoq arduino-app-cli properties get default                               # show
+#+end_src
+
+With a default app set, the board sends the payload on D10-D13 at every
+power-up, whether or not the FPGA is connected. Verified with a power cycle:
+about a minute after power-on =ssh unoq docker ps= lists
+=unoq-fpga-spi-main-1=, started by nobody, and its log reports the stream.
+
+The heartbeat LED (see the README) shows whether the app is running.
+
+* Optional: IDE support for the sketch
+
+Each build on the board writes
+=~/ArduinoApps/unoq-fpga-spi/.cache/sketch/compile_commands.json=. Copy it
+next to the sketch (=scp unoq:ArduinoApps/unoq-fpga-spi/.cache/sketch/compile_commands.json app/sketch/=)
+for clangd/eglot; it is git-ignored. Its paths point into the board's
+=~/.arduino15=, so headers resolve only when editing on the board (TRAMP
+=/ssh:unoq:=).
+
+* Failure modes
+
+| Situation                                | What happens / fix                                              |
+|------------------------------------------+-----------------------------------------------------------------|
+| Working tree dirty on the Arch machine   | =deploy.sh= (=make-release.sh=) refuses; commit first           |
+| Board unreachable                        | =deploy.sh= prints the ssh error plus hints. Check the USB      |
+|                                          | cable, =adb devices=, and redo =adb forward=                    |
+| Sketch build: =ArxTypeTraits.h: No such= | Libraries missing and no internet: install from the zip, whose  |
+|                                          | =install.sh= restores them from =offline/=                      |
+| =stat /data/local/tmp=                   | ADB session without =export TMPDIR=/tmp=                        |
+| =ssh.service= fails: =no hostkeys=       | Host keys never generated; =sudo ssh-keygen -A= (step 4)        |
+| ssh to =unoq=: =Connection refused=      | The adb forward is gone: replugging, rebooting, or an apt       |
+|                                          | upgrade restarting =adbd= clears it. Redo =adb forward=         |

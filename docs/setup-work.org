@@ -1,0 +1,158 @@
+#+TITLE: Setup from scratch: work (restricted Windows laptop)
+
+The laptop is only a terminal: nothing gets installed on it. The app is
+installed on the board from the release zip (=install.sh=, or =deploy.sh= at
+home), and editor, compiler and runtime all live there too. At work you
+change the installed app; code changes go back home and return as a new zip.
+
+* Background: why this works on a locked-down laptop
+
+The UNO Q runs a full Debian next to its MCU, and Windows 10/11 ship an
+OpenSSH client. So a plain =ssh= session from PowerShell reaches a machine
+that can edit, build, flash and run everything. The laptop needs no
+drivers, no Arduino tools and no admin rights.
+
+The network is a phone hotspot that both the laptop and the board join, so
+neither has to touch the corporate network. Confirm with your IT policy that
+joining a personal hotspot with the work laptop is acceptable before doing so.
+
+* One-time preparation (at home, with the board on USB)
+
+Do the home setup first (=setup-home.org=, steps 1 to 4). Then:
+
+** 1. Add the hotspot to the board
+
+#+begin_src bash
+adb shell -t nmcli --ask dev wifi connect "<hotspot SSID>"
+#+end_src
+
+The phone must be broadcasting while you run this. On an iPhone, enable
+"Maximize Compatibility" so the hotspot also runs on 2.4 GHz. NetworkManager
+keeps both the home network and the hotspot and joins whichever is in range.
+
+** 1b. Fallback access point, for networks the board does not know yet
+
+A hotspot the board has never seen leaves it on no network at all, and the
+laptop has no other way in (the USB serial port belongs to the MCU monitor).
+So the board gets one more saved connection: its own access point,
+=unoq-setup=, at a lower priority than every client network. NetworkManager
+only starts it when none of the saved networks is in range. The laptop then
+joins =unoq-setup=, logs in, and adds the new network.
+
+Create it with the installer, which also turns on the board's ssh server
+(it asks for the =arduino= password once and prints the network's password):
+
+#+begin_src bash
+unoq-fpga-spi/install.sh --with-ap     # from the unzipped release, on the board
+#+end_src
+
+Read the network password again later with
+=nmcli -s -g 802-11-wireless-security.psk con show unoq-setup=. The profile:
+
+- =priority -100= puts it below the client networks (priority 0), so a known
+  network in range always wins.
+- =band bg= (2.4 GHz) is the band every laptop can join.
+- =ipv4.method shared= makes the board =10.42.0.1= and runs a DHCP server
+  (NetworkManager's own =dnsmasq=) for the laptop.
+
+How it behaves, as tested at home:
+
+| Situation                                         | Result                                          |
+|---------------------------------------------------+-------------------------------------------------|
+| A saved network in range when Wi-Fi starts (5 runs) | joins it in ~6 s; the AP never starts          |
+| No saved network available                        | =unoq-setup= up in ~6 s, board at =10.42.0.1=, DHCP running |
+| Switching from the AP to a network that fails (wrong password) | back on =unoq-setup= within ~6 s     |
+| A saved network comes back while the AP is up     | the board stays on the AP (an AP does not scan); |
+|                                                   | leave it with =nmcli con up <network>= or a reboot |
+
+The tests started Wi-Fi with =nmcli radio wifi off/on= rather than a reboot;
+a power-up with no saved network in range has not been checked yet. While on
+its AP the board has no internet, which the app does not need: its
+libraries come with the zip.
+
+** 2. Logging in from the laptop
+
+The board's sshd accepts the =arduino= password, so the laptop needs no key:
+=ssh arduino@<address>= and type the password. The key installed at home
+with =ssh-copy-id= belongs to the home machine only.
+
+The first connection shows the board's host key fingerprint. Compare it with
+=ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub=, run on the board at home.
+
+** 3. Test the hotspot at home
+
+Join both the home machine and the board to the hotspot (with the board on
+USB, =adb shell nmcli con up "<hotspot SSID>"=, saved in step 1) and run
+=ssh arduino@<board address on the hotspot>=. Some routers and hotspots stop
+their Wi-Fi clients from reaching each other; finding that out at home is
+cheaper than at work.
+
+** 4. Note the board's addresses
+
+=ssh unoq hostname -I= while on the hotspot shows the address the laptop will
+use. Hotspots usually hand out the same address to the same device again.
+
+* Daily use at work
+
+1. Turn on the phone hotspot; join it from the laptop; power the board (USB-C
+   from the laptop or a phone charger: only power is needed). Wait about 30 s.
+   The app is the board's default app, so it starts by itself; the green
+   heartbeat LED blinks once it runs (about a minute after power-on).
+2. In PowerShell:
+   #+begin_src text
+   ssh arduino@<board address>
+   #+end_src
+   The address is in the phone's list of hotspot clients, or try
+   =ssh arduino@uno-q.local= (mDNS often does not work on hotspots).
+3. On the board:
+   #+begin_src bash
+   cd ~/ArduinoApps/unoq-fpga-spi
+   nano python/data.csv                     # or emacs -nw; RATE_HZ is in python/main.py
+   arduino-app-cli app stop  ~/ArduinoApps/unoq-fpga-spi
+   arduino-app-cli app start ~/ArduinoApps/unoq-fpga-spi
+   arduino-app-cli app logs  ~/ArduinoApps/unoq-fpga-spi --follow
+   #+end_src
+
+** At a hotspot the board does not know yet
+
+1. Power the board and wait about a minute. With no saved network in range
+   it starts its own access point.
+2. On the laptop, join the Wi-Fi network =unoq-setup= (password from step 1b).
+   Windows first asks for an 8-digit PIN (its WPS dialog): click "Connect
+   using a security key instead" below it and type the password.
+3. =ssh arduino@10.42.0.1=
+4. Add the new network without switching to it yet, so the session survives:
+   #+begin_src bash
+   nmtui        # Edit a connection -> Add -> Wi-Fi: SSID, WPA2 password
+   #+end_src
+5. Switch: =nmcli con up "<new network>"=. The ssh session drops here, because
+   the access point goes away.
+6. Join the laptop to the same network and ssh to the board's new address
+   (from the hotspot's client list).
+
+If the board does not show up there, the switch failed (usually a mistyped
+password): within seconds it is back on =unoq-setup=, so rejoin that and
+fix the profile with =nmtui=. The network stays saved, so next time the
+board joins it directly.
+
+Use =scp= from PowerShell if a file has to come from the laptop
+(=scp payload.csv arduino@<address>:ArduinoApps/unoq-fpga-spi/python/data.csv=),
+then stop and start the app as above.
+
+Changes made on the board live only in its installed copy, and the next
+=deploy.sh= replaces that copy. Bring them home first and commit them there:
+=scp unoq:ArduinoApps/unoq-fpga-spi/python/data.csv app/python/=.
+
+* Failure modes
+
+| Situation                          | Fix                                                                 |
+|------------------------------------+---------------------------------------------------------------------|
+| =uno-q.local= does not resolve     | Use the address from the hotspot's client list                      |
+| ssh times out                      | Laptop on a corporate VPN: disconnect it for the session.           |
+|                                    | Hotspot isolating clients: switch band or try another phone         |
+| Board does not join the hotspot    | It was not added at home (step 1), or the hotspot is 5 GHz only.    |
+|                                    | Use the fallback access point (=unoq-setup=) to add it              |
+| Board on =unoq-setup= at home      | The home network was down when Wi-Fi started; the AP does not give  |
+|                                    | way by itself. =nmcli con up <home network>= over adb, or reboot    |
+| ADB as a fallback                  | Needs Google's platform-tools zip on the laptop, which IT may       |
+|                                    | block; use it only where that is allowed                            |

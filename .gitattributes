@@ -1,0 +1,8 @@
+# Left out of the release zip (tools/make-release.sh): development only.
+/tests/               export-ignore
+/tools/               export-ignore
+/pytest.ini           export-ignore
+/docs/setup-home.org  export-ignore
+/docs/setup-work.org  export-ignore
+/.gitignore           export-ignore
+/.gitattributes       export-ignore

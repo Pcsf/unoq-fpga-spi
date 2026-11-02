@@ -1,0 +1,25 @@
+#+TITLE: Arduino UNO Q (ABX00162) board documents
+
+Copies of Arduino's official documents, kept here so the pin locations are at
+hand without network access.
+
+| File                         | Source                                                            | Version             |
+|------------------------------+-------------------------------------------------------------------+---------------------|
+| =ABX00162-full-pinout.pdf=   | https://docs.arduino.cc/resources/pinouts/ABX00162-full-pinout.pdf | last update 17 Feb 2026 |
+| =ABX00162-schematics.pdf=    | https://docs.arduino.cc/resources/schematics/ABX00162-schematics.pdf | 25 pages          |
+
+Both are by Arduino and licensed under Creative Commons Attribution-ShareAlike
+4.0 International (https://creativecommons.org/licenses/by-sa/4.0/), as stated
+in each file. They are redistributed unmodified under that license.
+
+The datasheet states no license, so it is linked rather than copied:
+https://docs.arduino.cc/resources/datasheets/ABX00162-datasheet.pdf (the copy
+read for this project is marked "Modified: 30/10/2026"). Its section 9.6
+(JDIGITAL pin map) and 9.4 (JSPI pin map) are the ones this project uses.
+
+Where to look:
+
+- Pinout, page 1: board top view with every header labelled. The SPI pins
+  for this project are on the right-hand header (see =../wiring.org=).
+- Schematics: header nets and MCU pin numbers, for checking a wire against
+  the copper.

@@ -1,0 +1,25 @@
+#+TITLE: Bundled Arduino libraries for offline installs
+
+The sketch's build profile (=app/sketch/sketch.yaml=) pins four libraries
+that =arduino-cli= normally downloads on the first build. Copies are kept
+here so a board without internet can build the app; =install.sh= copies any
+that are missing into =~/.arduino15=, using the same layout as this folder:
+
+- =internal/<name>_<version>_<hash>/=: the unpacked library, as
+  =arduino-cli= leaves it after a download.
+- =staging/libraries/<name>-<version>.zip=: the downloaded archive, which
+  =arduino-cli= reuses instead of downloading again.
+
+| Library       | Version | Source archive (downloads.arduino.cc)               | License |
+|---------------+---------+------------------------------------------------------+---------|
+| MsgPack       | 0.4.2   | =libraries/github.com/hideakitai/MsgPack-0.4.2.zip=       | MIT     |
+| DebugLog      | 0.8.4   | =libraries/github.com/hideakitai/DebugLog-0.8.4.zip=      | MIT     |
+| ArxContainer  | 0.7.0   | =libraries/github.com/hideakitai/ArxContainer-0.7.0.zip=  | MIT     |
+| ArxTypeTraits | 0.3.1   | =libraries/github.com/hideakitai/ArxTypeTraits-0.3.1.zip= | MIT     |
+
+All four are by Hideaki Tai, under the MIT License; each folder keeps its
+=LICENSE= file. The archives' SHA-256 matches the checksums in Arduino's
+=library_index.json=.
+
+If =sketch.yaml= changes its library list or versions, refresh this folder
+from a board that has built the new profile with internet.
