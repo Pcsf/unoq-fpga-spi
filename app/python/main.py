@@ -1,6 +1,7 @@
 # main.py - Linux (QRB2210) side of the Arduino UNO Q
 # Reads 32-bit words from data.csv and pushes them to the MCU, which sends them
-# to the FPGA over SPI at 5 MHz (see sketch.ino).
+# to the FPGA over SPI at 5 MHz (see sketch.ino). Word 2 is a frame counter
+# the MCU increments every burst, starting from its value in the file.
 
 import pathlib
 import sys
@@ -8,8 +9,8 @@ import time
 
 from arduino.app_utils import App, Bridge
 
-from loader import (LoadError, heartbeat, load_words, loopback_errors, measure_stream,
-                    send_words, start_stream, wait_for_mcu)
+from loader import (LoadError, check_counter, heartbeat, load_words, loopback_errors,
+                    measure_stream, send_words, start_stream, wait_for_mcu)
 from words import read_words
 
 DATA_FILE = pathlib.Path(__file__).parent / "data.csv"
@@ -22,7 +23,7 @@ BARE_NUMBER_BASE = 10
 LOOPBACK = False
 
 # The whole array is sent this many times per second for as long as the app
-# runs. Each burst must fit in one period: 36 words take ~115 us at 10 MHz.
+# runs. Each burst must fit in one period: 18 words take ~119 us at 5 MHz.
 RATE_HZ = 5000
 
 # Bridge.call raises on failure and waits 10 s by default; a short timeout keeps
@@ -51,7 +52,10 @@ def main():
         print(f"Loaded {len(words)} words in {time.monotonic() - t0:.2f} s", flush=True)
 
         n = send_words(Bridge.call, expected=len(words))
-        print(f"Sent {n} words ({n * 4} bytes) at 10 MHz", flush=True)
+        print(f"Sent {n} words ({n * 4} bytes) at {Bridge.call('spi_hz') / 1e6:g} MHz", flush=True)
+        start = check_counter(Bridge.call, words)
+        if start is not None:
+            print(f"Frame counter (word 2) starts at {start}", flush=True)
         if LOOPBACK:
             report_loopback("single burst")
 

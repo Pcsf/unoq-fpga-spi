@@ -81,6 +81,7 @@ def test_empty_file(tmp_path, text):
 
 def test_example_payload():
     words = read_words(DATA_CSV)
-    assert len(words) > 32
+    assert len(words) == 18
     assert words[0] == 0xDEADBEEF
+    assert words[1] == 1  # frame counter start
     assert 0xFFFFFFFF in words and 0x80000000 in words

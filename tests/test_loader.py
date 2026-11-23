@@ -1,14 +1,15 @@
 import pytest
 
-from loader import (LoadError, heartbeat, load_words, loopback_errors, measure_stream,
-                    send_words, start_stream, wait_for_mcu)
+from loader import (LoadError, check_counter, heartbeat, load_words, loopback_errors,
+                    measure_stream, send_words, start_stream, wait_for_mcu)
 
 
 class FakeMcu:
     """Behaves like sketch.ino's RPCs, with knobs for the failure cases."""
 
     def __init__(self, max_words=8192, not_ready_calls=0, not_ready_raises=True,
-                 drop_word_at=None, corrupt_bytes=0, mangle=None, burst_us=120, clock=None):
+                 drop_word_at=None, corrupt_bytes=0, mangle=None, burst_us=120, clock=None,
+                 counter_skew=0):
         self.max_words = max_words
         self.not_ready_calls = not_ready_calls
         self.not_ready_raises = not_ready_raises
@@ -17,6 +18,8 @@ class FakeMcu:
         self.mangle = mangle
         self.burst_us = burst_us
         self.clock = clock
+        self.counter_skew = counter_skew
+        self.counter = None
         self.rate = 0
         self.words = []
         self.sent = None
@@ -32,7 +35,7 @@ class FakeMcu:
         return getattr(self, name)(*args)
 
     def clear_words(self):
-        self.words, self.sent = [], None
+        self.words, self.sent, self.counter = [], None, None
         return 0
 
     def word_count(self):
@@ -54,7 +57,16 @@ class FakeMcu:
 
     def send_words(self):
         self.sent = list(self.words)
+        if len(self.words) > 1:
+            if self.counter is None:
+                self.counter = (self.words[1] + self.counter_skew) & 0xFFFFFFFF
+            self.sent[1] = self.counter
+            self.last = self.counter
+            self.counter = (self.counter + 1) & 0xFFFFFFFF
         return len(self.words)
+
+    def last_counter(self):
+        return -1 if self.sent is None or len(self.words) < 2 else self.last
 
     def heartbeat(self):
         return 0
@@ -206,3 +218,43 @@ def test_measure_stream_reports_the_achieved_rate():
     rate, overruns = measure_stream(mcu.call, window_s=2.0, clock=clock.now, sleep=clock.sleep)
     assert rate == pytest.approx(5000)
     assert overruns == 0
+
+
+def test_first_burst_carries_the_counter_start_from_word_2():
+    mcu = FakeMcu()
+    load_words(mcu.call, WORDS)
+    send_words(mcu.call)
+    assert mcu.sent[1] == WORDS[1]
+    assert check_counter(mcu.call, WORDS) == WORDS[1]
+
+
+def test_counter_increments_by_one_per_burst_and_wraps():
+    mcu = FakeMcu()
+    load_words(mcu.call, WORDS)
+    send_words(mcu.call)
+    send_words(mcu.call)
+    assert mcu.sent[1] == 0   # 0xFFFFFFFF + 1
+    assert mcu.sent[0] == WORDS[0] and mcu.sent[2:] == WORDS[2:]
+
+
+def test_counter_not_starting_at_word_2_is_an_error():
+    mcu = FakeMcu(counter_skew=1)
+    load_words(mcu.call, [7, 41, 9])
+    send_words(mcu.call)
+    with pytest.raises(LoadError, match=r"counter started at 0x0000002A, expected 0x00000029 \(word 2"):
+        check_counter(mcu.call, [7, 41, 9])
+
+
+def test_counter_check_without_a_burst_is_an_error():
+    mcu = FakeMcu()
+    load_words(mcu.call, WORDS)
+    with pytest.raises(LoadError, match="no burst"):
+        check_counter(mcu.call, WORDS)
+
+
+def test_single_word_payload_has_no_counter():
+    mcu = FakeMcu()
+    load_words(mcu.call, [5])
+    send_words(mcu.call)
+    assert check_counter(mcu.call, [5]) is None
+    assert mcu.calls[-1] == "send_words"

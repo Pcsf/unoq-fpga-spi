@@ -84,8 +84,9 @@ SPI2 to D10-D13; the JSPI pins only appear in the =sleep= state. Use D10-D13.
 
 * SPI settings
 
-Mode 0 (CPOL = 0, CPHA = 0), MSB first, 10 MHz, each 32-bit word sent
-big-endian (most significant byte first).
+Mode 0 (CPOL = 0, CPHA = 0), MSB first, 5 MHz, each 32-bit word sent
+big-endian (most significant byte first). Word 2 of every burst is a frame
+counter that goes up by one per burst (see the README).
 
 Framing is set by =CS_PER_WORD= in =app/sketch/sketch.ino=:
 
@@ -94,8 +95,9 @@ Framing is set by =CS_PER_WORD= in =app/sketch/sketch.ino=:
 
 The sketch drives SPI2 through its registers (=spi_init()=): mode and bit
 order are the CPOL, CPHA and LSBFRST bits it writes to CFG2, and the clock is
-=SPI_MBR= (SCK = 160 MHz / 2^(SPI_MBR + 1); 3 gives 10 MHz, 4 gives 5 MHz).
-Change them there if the FPGA receiver needs something else.
+=SPI_MBR= (SCK = 160 MHz / 2^(SPI_MBR + 1); 4 gives 5 MHz, 3 gives 10 MHz).
+Change them there if the FPGA receiver needs something else; the
+=static_assert= on =SPI_HZ= next to =SPI_MBR= must change with it.
 
 Within a burst SCK runs continuously; between bursts SCK and MOSI are driven
 low and CS is high. The receiver should still sample on SCK edges rather than
@@ -103,17 +105,14 @@ on a free-running clock: neither waveform has been seen on a scope yet.
 
 * Signal integrity
 
-At 10 MHz keep wires short (well under 20 cm) and run a ground wire next to
+At 5 MHz keep wires short (well under 20 cm) and run a ground wire next to
 SCK. An optional 33 to 47 ohm
 series resistor on SCK, close to the UNO Q, reduces ringing.
 
 * Loopback test (no FPGA)
 
-1. Disconnect the FPGA.
-2. Jumper D11 (MOSI) to D12 (MISO).
-3. Set =LOOPBACK = True= in =app/python/main.py= and start the app.
-4. The log ends with =Loopback: PASS= when every byte read back on MISO equals
-   the payload.
-
-This checks the whole path (file -> Bridge -> MCU buffer -> SPI pins) without
-a scope.
+A loopback check is available: with the FPGA disconnected, jumper D11 (MOSI)
+to D12 (MISO), set =LOOPBACK = True= in =app/python/main.py= and start the
+app. The log then reports =Loopback: PASS= or =FAIL=, comparing every byte
+read back on MISO with what the burst sent (frame counter included). It
+checks the path file -> Bridge -> MCU buffer -> SPI pins without a scope.

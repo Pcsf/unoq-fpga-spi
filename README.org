@@ -2,7 +2,9 @@
 
 Send an array of 32-bit words, read from a text/CSV file, to an FPGA over SPI
 and repeat it 5000 times per second for as long as the app runs, using an
-Arduino UNO Q (ABX00162). SCK is 10 MHz.
+Arduino UNO Q (ABX00162). SCK is 5 MHz. Word 2 of the array is a frame
+counter: the MCU sends the file's value in the first burst and adds one in
+every burst after it.
 
 * Quick start on a new board
 
@@ -78,13 +80,20 @@ per word. The MCU then sends the whole buffer in SPI bursts, paced by its own
 clock. Python never touches pin timing, so the waveform stays deterministic;
 the Bridge latency only affects the load, not the bursts.
 
+RPC means Remote Procedure Call: Python calls a C++ function on the STM32 by
+name, as if it were local. =Bridge.call("load_word", w)= packs the name and
+arguments with msgpack, the router forwards them over a UART to the sketch,
+which registered that name with =Bridge.provide=, and the return value comes
+back the same way.
+
 Each run:
 
 1. parse =app/python/data.csv= (a parse error stops here, before the MCU is touched);
 2. wait for the MCU (up to 15 s after boot);
 3. load the words, then check the word count and read back the first and last words;
-4. send one burst; with =LOOPBACK = True= (D11 jumpered to D12, no FPGA),
-   compare MISO with the payload;
+4. send one burst and check, over the =last_counter= RPC, that it carried
+   word 2's value from the file; with =LOOPBACK = True= (D11 jumpered to
+   D12, no FPGA) also compare MISO with what was sent;
 5. start the stream: the MCU repeats the burst =RATE_HZ= times per second
    (=main.py=, default 5000) and the log reports the measured rate;
 6. keep running, sending a heartbeat to the MCU once a second. The stream and
@@ -98,11 +107,11 @@ are held low between bursts.
 
 | Quantity                     | Value                                              |
 |------------------------------+----------------------------------------------------|
-| SCK                          | 10 MHz (160 MHz / 16), read back from SPI2's registers |
-| Burst of the 36-word example | 118-119 us (115.2 us of clocking + ~3 us overhead) |
+| SCK                          | 5 MHz (160 MHz / 32)                               |
+| Burst of the 18-word example | 119 us (115.2 us of clocking + ~4 us overhead)     |
 | Period at 5000/s             | 200 us, bursts start on the 100 us kernel tick     |
-| Longest array at 5000/s      | about 60 words (0.8 us per byte + ~3 us per burst) |
-| Measured rate                | 4987/s on the Linux clock, 0 missed periods over 30 s |
+| Longest array at 5000/s      | about 30 words (1.6 us per byte + ~4 us per burst) |
+| Measured rate                | 4976-4983/s on the Linux clock (1 s windows), 0 missed periods |
 
 The rate is exact on the MCU's clock: with no missed periods, the counters
 put the MCU's clock about 0.26 % slow against Linux's (derived from the
@@ -112,6 +121,26 @@ known yet.
 
 If a burst does not fit in the period the app stops with a message naming
 both times; lower =RATE_HZ= or the word count.
+
+* Frame counter
+
+Word 2 of the file (index 1) is the counter's start value. The first burst
+after the app starts carries that value, and every burst after it carries one
+more, wrapping from 0xFFFFFFFF to 0. The other words are sent as in the file.
+
+- It counts bursts sent, not periods: a missed period skips no value, so
+  consecutive bursts always differ by one.
+- Before the stream, the app sends one check burst and =start_stream= sends
+  one to time the burst; both count. With the example file the FPGA sees 1,
+  2, then 3, 4, ... from the stream.
+- Every app start (and every new load) begins again at the file's value.
+- =read_word= returns the file's value, not the counter; =last_counter= returns
+  the value of the last burst sent.
+- A one-word file has no counter. The position is =COUNTER_WORD= in
+  =sketch.ino=.
+
+On the board the counter was read while streaming: it always equalled
+2 + =stream_bursts=, and advanced by about 5000 per second.
 
 * Heartbeat LED
 
@@ -134,7 +163,9 @@ or hex when =BARE_NUMBER_BASE = 16= in =main.py= (for =.mem=-style files; then
 two's complement. Errors name the file, line and token.
 
 At most =MAX_WORDS= (8192) words; loading takes about 7 ms per word. For the
-stream, the array must also fit in one period (see Stream timing).
+stream, the array must also fit in one period (see Stream timing). Word 2 is
+the frame counter's start value (see Frame counter). The example
+=data.csv= holds 18 words, counter starting at 1.
 
 * Layout
 
@@ -142,7 +173,7 @@ stream, the array must also fit in one period (see Stream timing).
 |--------------------------+------------------------------------------------------------|
 | =install.sh=             | run on the board: install, start at power-up, start now, check |
 | =app/=                   | the App Lab app; =app.yaml= and =sketch.yaml= were generated on the board |
-| =app/sketch/sketch.ino=  | MCU: buffer, SPI burst, readback and loopback RPCs         |
+| =app/sketch/sketch.ino=  | MCU: buffer, frame counter, SPI burst, readback and loopback RPCs |
 | =app/python/main.py=     | Linux entry point: wires the steps to =Bridge.call=        |
 | =app/python/loader.py=   | RPC sequence (wait, load, check, send), testable off-board |
 | =app/python/words.py=    | payload parser, no Arduino imports                         |
@@ -171,7 +202,9 @@ Run the tests with =uvx pytest= (host) or =python3 -m pytest= (board).
 | =word_count=      | none     | words loaded                                   |
 | =read_word=       | index    | the stored word, or -1 if out of range         |
 | =send_words=      | none     | words sent (runs in main-loop context)         |
-| =loopback_errors= | none     | bytes where MISO differed in the last burst, or -1 if none sent |
+| =loopback_errors= | none     | bytes where MISO differed from what the last burst sent, or -1 if none sent |
+| =last_counter=    | none     | frame counter sent in the last burst, or -1 if none since the load |
+| =spi_hz=          | none     | SCK frequency in Hz                            |
 | =heartbeat=       | none     | =0=; keeps the LED blinking and the stream running for 3 s |
 | =start_stream=    | rate (/s) | period in us, or minus the burst time if a burst does not fit |
 | =stream_bursts=   | none     | bursts sent since the stream started           |
@@ -204,7 +237,7 @@ Proven with these versions:
 | Check                                                   | Status                                    |
 |---------------------------------------------------------+-------------------------------------------|
 | Sketch builds and the app starts via =arduino-app-cli=  | verified on the board                     |
-| =pytest= on the host                                    | 43 passed                                 |
+| =pytest= on the host                                    | 48 passed                                 |
 | Home deploy: =tools/deploy.sh= (zip over ssh)           | verified: zip, copy, install, stream report |
 | Words above 0x7FFFFFFF survive the Bridge into MCU RAM  | verified: readback of 0xFFFFFFFF, 0x80000000 and 1000 random words |
 | Work setup: Windows ssh over a phone hotspot            | not yet tested                            |
@@ -216,9 +249,10 @@ Proven with these versions:
 | Install with no internet at all                         | verified: Wi-Fi off, library cache empty; restored copies identical, 4984/s |
 | App starts by itself at power-up (default app)          | verified: container up ~60 s after power-on, streaming 4990/s, 0 missed |
 | Heartbeat LED blinks while the app runs                 | seen blinking, and off after =app stop=   |
-| Loopback over D11-D12 (MOSI -> MISO)                    | verified: =data.csv= and 1008 random + edge words, 3 bursts, 0 errors |
-| SCK 10 MHz, Mode 0, MSB first                           | read back from SPI2's registers; not seen on a scope |
+| Loopback over D11-D12 (MOSI -> MISO)                    | available (=LOOPBACK = True=, see docs/wiring.org); passed at 10 MHz before the frame counter, not re-run since |
+| Frame counter in word 2                                 | verified over RPC: first burst carries the file value, then +1 per burst with no gaps; not seen on the wire |
+| SCK 5 MHz, Mode 0, MSB first                            | the 119 us burst of 18 words matches 5 MHz (10 MHz would take ~61 us); not seen on a scope |
 | CS framing and SCK continuity within a burst            | burst time matches continuous clocking; not seen on a scope |
-| Stream at 5000/s while the app runs                     | measured: 4987/s (Linux clock), 0 missed periods over 30 s |
+| Stream at 5000/s while the app runs                     | measured: 4976-4983/s (Linux clock, 1 s windows), 0 missed periods |
 | D10 driven as GPIO although SPI2 muxes it as hardware NSS | verified in the GPIO registers (output mode); timing not scoped |
 | FPGA receives the array                                 | not tested                                |

@@ -1,7 +1,8 @@
 // sketch.ino - STM32U585 (MCU) side of the Arduino UNO Q
 // Receives 32-bit words from Linux over Bridge and clocks them out to an FPGA
 // on the header SPI (SPI2): D10 = CS, D11 = MOSI, D12 = MISO, D13 = SCK, 3.3 V logic.
-// The burst is then repeated at a fixed rate for as long as the Linux app runs.
+// The burst is then repeated at a fixed rate for as long as the Linux app runs;
+// word 2 of each burst is a frame counter that goes up by one every burst.
 
 #include <Arduino_RouterBridge.h>
 #include <zephyr/kernel.h>
@@ -13,15 +14,16 @@ constexpr bool     CS_PER_WORD = false;    // false: one CS frame for the whole 
                                            // true:  CS toggles around each 32-bit word
 constexpr size_t   MAX_WORDS   = 8192;     // 32 KB payload, twice (data + xfer);
                                            // the build reports ~511 KiB of sketch RAM
+constexpr size_t   COUNTER_WORD = 1;       // word 2 of the file: frame counter, +1 every burst
 
 // SCK = SPI2 kernel clock / 2^(SPI_MBR + 1). The kernel clock is PCLK1, which
 // equals SYSCLK on this board (AHB and APB1 prescalers are 1).
 constexpr uint32_t SPI_KERNEL_HZ = DT_PROP(DT_NODELABEL(rcc), clock_frequency);
-constexpr uint32_t SPI_MBR       = 3;
+constexpr uint32_t SPI_MBR       = 4;
 constexpr uint32_t SPI_HZ        = SPI_KERNEL_HZ >> (SPI_MBR + 1);
 static_assert(DT_PROP(DT_NODELABEL(rcc), ahb_prescaler) == 1 &&
               DT_PROP(DT_NODELABEL(rcc), apb1_prescaler) == 1, "SPI_HZ assumes PCLK1 == SYSCLK");
-static_assert(SPI_HZ == 10000000, "SCK is expected to be 10 MHz");
+static_assert(SPI_HZ == 5000000, "SCK is expected to be 5 MHz");
 
 constexpr uint32_t POLLS_PER_WORD = 10000;  // abandon a burst after this many FIFO polls per word
 
@@ -36,6 +38,12 @@ static size_t  n_words = 0;
 static size_t  sent_bytes = 0;             // size of the last burst; 0 = none since clear_words
 static uint32_t burst_us = 0;              // duration of the last burst
 static uint32_t burst_timeouts = 0;
+
+// Counter value for the next burst; taken from the payload by the first burst
+// after a load. Guarded by spi_lock, like everything burst() touches.
+static uint32_t counter_next = 0;
+static bool     counter_started = false;
+static int64_t  last_counter = -1;         // value sent in the last burst; -1 = none since load
 
 static volatile uint32_t last_beat_ms = 0;
 static volatile bool     beat_seen    = false;
@@ -113,9 +121,32 @@ static bool spi_transfer(uint8_t *buf, size_t len) {
   return ok;
 }
 
+static uint32_t get_be(const uint8_t *p) {
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static void put_be(uint8_t *p, uint32_t w) {
+  p[0] = (uint8_t)(w >> 24);
+  p[1] = (uint8_t)(w >> 16);
+  p[2] = (uint8_t)(w >> 8);
+  p[3] = (uint8_t)(w);
+}
+
+static bool has_counter() {
+  return n_words > COUNTER_WORD;
+}
+
 static void burst() {
   const size_t len = n_words * 4;
   memcpy(xfer_buf, data_buf, len);
+  if (has_counter()) {
+    if (!counter_started) {
+      counter_next = get_be(&data_buf[COUNTER_WORD * 4]);
+      counter_started = true;
+    }
+    put_be(&xfer_buf[COUNTER_WORD * 4], counter_next);
+    last_counter = counter_next++;
+  }
   const uint32_t t0 = micros();
   bool ok = true;
   if (CS_PER_WORD) {
@@ -157,6 +188,8 @@ int clear_words() {
   k_mutex_lock(&spi_lock, K_FOREVER);
   n_words = 0;
   sent_bytes = 0;
+  counter_started = false;
+  last_counter = -1;
   k_mutex_unlock(&spi_lock);
   return 0;
 }
@@ -168,18 +201,13 @@ int word_count() {
 // Word i as stored in the payload buffer, or -1 if i is out of range.
 int64_t read_word(uint32_t i) {
   if (i >= n_words) return -1;
-  const uint8_t *p = &data_buf[i * 4];
-  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+  return get_be(&data_buf[i * 4]);
 }
 
 // Returns the new word count, or -1 if the buffer is full.
 int load_word(uint32_t w) {
   if (n_words >= MAX_WORDS) return -1;
-  uint8_t *p = &data_buf[n_words * 4];
-  p[0] = (uint8_t)(w >> 24);
-  p[1] = (uint8_t)(w >> 16);
-  p[2] = (uint8_t)(w >> 8);
-  p[3] = (uint8_t)(w);
+  put_be(&data_buf[n_words * 4], w);
   return (int)(++n_words);
 }
 
@@ -221,13 +249,29 @@ int stream_overruns_rpc() {
   return (int)stream_overruns;
 }
 
-// Bytes where MISO differed from the payload in the last burst, or -1 if no
-// burst was sent since clear_words. Meaningful only with D11 jumpered to D12.
+// Counter value sent in the last burst, or -1 if no burst since clear_words.
+int64_t last_counter_rpc() {
+  k_mutex_lock(&spi_lock, K_FOREVER);
+  const int64_t c = last_counter;
+  k_mutex_unlock(&spi_lock);
+  return c;
+}
+
+int spi_hz() {
+  return (int)SPI_HZ;
+}
+
+// Bytes where MISO differed from what the last burst sent, or -1 if no burst
+// was sent since clear_words. Meaningful only with D11 jumpered to D12.
 int loopback_errors() {
   k_mutex_lock(&spi_lock, K_FOREVER);
   int errors = sent_bytes == 0 ? -1 : 0;
+  uint8_t counter_be[4];
+  put_be(counter_be, (uint32_t)last_counter);
   for (size_t i = 0; i < sent_bytes; i++) {
-    if (xfer_buf[i] != data_buf[i]) errors++;
+    const bool in_counter = has_counter() && i / 4 == COUNTER_WORD;
+    const uint8_t sent = in_counter ? counter_be[i % 4] : data_buf[i];
+    if (xfer_buf[i] != sent) errors++;
   }
   k_mutex_unlock(&spi_lock);
   return errors;
@@ -269,6 +313,8 @@ void setup() {
   Bridge.provide("burst_time_us", burst_time_us);
   Bridge.provide("stream_bursts", stream_bursts_rpc);
   Bridge.provide("stream_overruns", stream_overruns_rpc);
+  Bridge.provide("last_counter", last_counter_rpc);
+  Bridge.provide("spi_hz", spi_hz);
   // These touch the SPI or the transfer buffer, so they run in loop() context,
   // between bursts.
   Bridge.provide_safe("send_words", send_words);

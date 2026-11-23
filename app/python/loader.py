@@ -44,6 +44,21 @@ def send_words(call, expected=None):
     return n
 
 
+def check_counter(call, words):
+    """Word 2 is a frame counter the MCU increments every burst, starting from
+    the file's value; check the burst just sent carried that start value.
+    Returns it, or None for a one-word payload (no counter)."""
+    if len(words) < 2:
+        return None
+    got = call("last_counter")
+    if got < 0:
+        raise LoadError("counter check: no burst sent since the last load")
+    if got != words[1]:
+        raise LoadError(f"counter started at 0x{got:08X}, expected 0x{words[1]:08X} "
+                        "(word 2 of the file)")
+    return got
+
+
 def loopback_errors(call):
     errors = call("loopback_errors")
     if errors < 0:
