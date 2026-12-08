@@ -182,7 +182,7 @@ the frame counter's start value (see Frame counter). The example
 | =tests/=                 | pytest suite (parser, and loader against a fake MCU)       |
 | =tools/deploy.sh=        | Arch Linux: build the release zip, copy it to the board, install |
 | =tools/make-release.sh=  | builds the zip for someone else (dev files left out)       |
-| =docs/=                  | wiring, the board's pinout and schematics, the setup guides |
+| =docs/=                  | wiring, the board's pinout and schematics, the setup guides (repository only) |
 | =offline/=               | the Arduino libraries the build needs, for boards without internet |
 
 * Quick start
@@ -193,7 +193,7 @@ the frame counter's start value (see Frame counter). The example
 - Windows laptop (ssh only): [[file:docs/setup-windows.org]]
 
 Run the tests with =uvx pytest= from the repository root. The release zip
-does not carry them.
+carries neither the tests nor the two setup guides.
 
 * MCU RPC contract
 
@@ -233,6 +233,7 @@ Proven with these versions:
 | board         | the sketch's libraries: bundled in =offline/= (no internet needed) | |
 | Arch Linux    | android-tools (adb), git, openssh, uv, unzip     | android-tools 37.0.0 |
 | Windows       | OpenSSH client (built in)                        |                    |
+| Windows       | adb (Google's "platform-tools" zip for Windows, unzipped, no install): only for the quick start over USB (=adb push=, =adb shell=); the ssh setup does not need it | not yet tried on Windows |
 
 * Hardware status
 
