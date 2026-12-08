@@ -62,7 +62,8 @@ seconds. Once on its own network the board stays there until
 =nmcli con up "<network>"= or a reboot.
 
 Tested with arduino-app-cli 0.6.6 and the Arduino Zephyr core 0.51.0;
-=install.sh= says so if the board has another version.
+=install.sh= says so if the board has another =arduino-app-cli= version (it
+does not check the core).
 
 * How it works
 
@@ -173,13 +174,13 @@ the frame counter's start value (see Frame counter). The example
 |--------------------------+------------------------------------------------------------|
 | =install.sh=             | run on the board: install, start at power-up, start now, check |
 | =app/=                   | the App Lab app; =app.yaml= and =sketch.yaml= were generated on the board |
-| =app/sketch/sketch.ino=  | MCU: buffer, frame counter, SPI burst, readback and loopback RPCs |
+| =app/sketch/sketch.ino=  | MCU: buffer, frame counter, SPI burst, stream thread, heartbeat LED, RPCs |
 | =app/python/main.py=     | Linux entry point: wires the steps to =Bridge.call=        |
-| =app/python/loader.py=   | RPC sequence (wait, load, check, send), testable off-board |
+| =app/python/loader.py=   | RPC sequences (wait, load, check, send, stream, heartbeat), testable off-board |
 | =app/python/words.py=    | payload parser, no Arduino imports                         |
 | =app/python/data.csv=    | example payload                                            |
 | =tests/=                 | pytest suite (parser, and loader against a fake MCU)       |
-| =tools/deploy.sh=        | home: build the release zip, copy it to the board, install |
+| =tools/deploy.sh=        | Arch Linux: build the release zip, copy it to the board, install |
 | =tools/make-release.sh=  | builds the zip for someone else (dev files left out)       |
 | =docs/=                  | wiring, the board's pinout and schematics, the setup guides |
 | =offline/=               | the Arduino libraries the build needs, for boards without internet |
@@ -188,16 +189,17 @@ the frame counter's start value (see Frame counter). The example
 
 - Wiring, pin locations and electrical limits: [[file:docs/wiring.org]]
 - Official pinout and schematics: [[file:docs/board/README.org]]
-- Home (Arch/Omarchy, board on USB): [[file:docs/setup-home.org]]
-- Work (Windows laptop, ssh only): [[file:docs/setup-work.org]]
+- Arch Linux / Omarchy (board on USB): [[file:docs/setup-arch-linux.org]]
+- Windows laptop (ssh only): [[file:docs/setup-windows.org]]
 
-Run the tests with =uvx pytest= (host) or =python3 -m pytest= (board).
+Run the tests with =uvx pytest= from the repository root. The release zip
+does not carry them.
 
 * MCU RPC contract
 
 | RPC               | Args     | Returns                                        |
 |-------------------+----------+------------------------------------------------|
-| =clear_words=     | none     | =0=; also the MCU-ready probe                  |
+| =clear_words=     | none     | =0=; stops the stream; also the MCU-ready probe |
 | =load_word=       | uint32   | new count, or -1 if full                       |
 | =word_count=      | none     | words loaded                                   |
 | =read_word=       | index    | the stored word, or -1 if out of range         |
@@ -206,7 +208,7 @@ Run the tests with =uvx pytest= (host) or =python3 -m pytest= (board).
 | =last_counter=    | none     | frame counter sent in the last burst, or -1 if none since the load |
 | =spi_hz=          | none     | SCK frequency in Hz                            |
 | =heartbeat=       | none     | =0=; keeps the LED blinking and the stream running for 3 s |
-| =start_stream=    | rate (/s) | period in us, or minus the burst time if a burst does not fit |
+| =start_stream=    | rate (/s) | period in us, or minus the burst time in us if a burst does not fit; -1 if the rate is 0 or nothing is loaded |
 | =stream_bursts=   | none     | bursts sent since the stream started           |
 | =stream_overruns= | none     | periods missed since the stream started        |
 | =burst_time_us=   | none     | duration of the last burst                     |
@@ -229,8 +231,8 @@ Proven with these versions:
 | board         | Python runtime image =ghcr.io/arduino/app-bricks/python-apps-base= | 0.5.0 (Python 3.13.9) |
 | board         | emacs-nox (apt; optional editor, =nano= is preinstalled) | Debian 13    |
 | board         | the sketch's libraries: bundled in =offline/= (no internet needed) | |
-| home machine  | android-tools (adb), git, openssh, uv, unzip     | android-tools 37.0.0 |
-| work laptop   | Windows OpenSSH client (built in)                |                    |
+| Arch Linux    | android-tools (adb), git, openssh, uv, unzip     | android-tools 37.0.0 |
+| Windows       | OpenSSH client (built in)                        |                    |
 
 * Hardware status
 
@@ -238,10 +240,10 @@ Proven with these versions:
 |---------------------------------------------------------+-------------------------------------------|
 | Sketch builds and the app starts via =arduino-app-cli=  | verified on the board                     |
 | =pytest= on the host                                    | 48 passed                                 |
-| Home deploy: =tools/deploy.sh= (zip over ssh)           | verified: zip, copy, install, stream report |
+| Deploy from Arch Linux: =tools/deploy.sh= (zip over ssh) | verified: zip, copy, install, stream report |
 | Words above 0x7FFFFFFF survive the Bridge into MCU RAM  | verified: readback of 0xFFFFFFFF, 0x80000000 and 1000 random words |
-| Work setup: Windows ssh over a phone hotspot            | not yet tested                            |
-| Fallback access point =unoq-setup= (docs/setup-work.org) | verified: AP only when no saved network, falls back after a failed switch (Wi-Fi restarts); a Windows laptop joined, got DHCP and logged in over ssh; a power-up with home Wi-Fi in range joined it, never the AP |
+| Windows laptop: ssh over a phone hotspot                | not yet tested                            |
+| Fallback access point =unoq-setup= (docs/setup-windows.org) | verified: AP only when no saved network, falls back after a failed switch (Wi-Fi restarts); a Windows laptop joined, got DHCP and logged in over ssh; a power-up with a saved Wi-Fi network in range joined it, never the AP |
 | =send_words= via =provide_safe= with an empty =loop()=  | verified: returns the word count          |
 | Load speed                                              | measured: 7.3 ms per word                 |
 | Release zip installed through adb, as a recipient would | verified: =install.sh= reports the stream; a second run reinstalls cleanly |

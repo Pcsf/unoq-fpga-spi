@@ -69,7 +69,7 @@ SPI2 to D10-D13; the JSPI pins only appear in the =sleep= state. Use D10-D13.
   register shows PB9 in output mode, so the sketch controls CS. The CS timing
   around the burst has not been seen on a scope yet.
 - *The Zephyr SPI driver is too slow for the stream.* It handles one byte per
-  interrupt, leaving ~2.4 us of dead time after every byte (591 us for the
+  interrupt, leaving ~2.4 us of dead time after every byte (591 us for a
   36-word burst at 5 MHz), and it keeps the clock of its first transfer:
   later =SPISettings= frequencies are ignored (a 1 MHz request still took
   591 us). The sketch therefore drives SPI2's registers itself. The Arduino
@@ -103,16 +103,12 @@ Within a burst SCK runs continuously; between bursts SCK and MOSI are driven
 low and CS is high. The receiver should still sample on SCK edges rather than
 on a free-running clock: neither waveform has been seen on a scope yet.
 
-* Signal integrity
-
-At 5 MHz keep wires short (well under 20 cm) and run a ground wire next to
-SCK. An optional 33 to 47 ohm
-series resistor on SCK, close to the UNO Q, reduces ringing.
-
 * Loopback test (no FPGA)
 
 A loopback check is available: with the FPGA disconnected, jumper D11 (MOSI)
 to D12 (MISO), set =LOOPBACK = True= in =app/python/main.py= and start the
-app. The log then reports =Loopback: PASS= or =FAIL=, comparing every byte
-read back on MISO with what the burst sent (frame counter included). It
-checks the path file -> Bridge -> MCU buffer -> SPI pins without a scope.
+app. The log then reports =Loopback (single burst): PASS= or
+=FAIL (N bytes differ)=, and the same again as =Loopback (while streaming)=,
+comparing every byte read back on MISO with what the burst sent (frame
+counter included). It checks the path file -> Bridge -> MCU buffer -> SPI
+pins without a scope.

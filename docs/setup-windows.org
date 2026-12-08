@@ -1,11 +1,12 @@
-#+TITLE: Setup from scratch: work (restricted Windows laptop)
+#+TITLE: Setup from scratch: restricted Windows laptop
 
 The laptop is only a terminal: nothing gets installed on it. The app is
-installed on the board from the release zip (=install.sh=, or =deploy.sh= at
-home), and editor, compiler and runtime all live there too. At work you
-change the installed app; code changes go back home and return as a new zip.
+installed on the board from the release zip (=install.sh=, or =deploy.sh=
+from the Arch machine), and editor, compiler and runtime all live there too.
+From the laptop you change the installed app; code changes are made on the
+Arch machine and return as a new zip.
 
-* Background: why this works on a locked-down laptop
+* Background: why a locked-down laptop is enough
 
 The UNO Q runs a full Debian next to its MCU, and Windows 10/11 ship an
 OpenSSH client. So a plain =ssh= session from PowerShell reaches a machine
@@ -14,11 +15,11 @@ drivers, no Arduino tools and no admin rights.
 
 The network is a phone hotspot that both the laptop and the board join, so
 neither has to touch the corporate network. Confirm with your IT policy that
-joining a personal hotspot with the work laptop is acceptable before doing so.
+joining a personal hotspot with a company laptop is acceptable before doing so.
 
-* One-time preparation (at home, with the board on USB)
+* One-time preparation (on the Arch machine, with the board on USB)
 
-Do the home setup first (=setup-home.org=, steps 1 to 4). Then:
+Do the Arch Linux setup first (=setup-arch-linux.org=, steps 1 to 4). Then:
 
 ** 1. Add the hotspot to the board
 
@@ -28,7 +29,7 @@ adb shell -t nmcli --ask dev wifi connect "<hotspot SSID>"
 
 The phone must be broadcasting while you run this. On an iPhone, enable
 "Maximize Compatibility" so the hotspot also runs on 2.4 GHz. NetworkManager
-keeps both the home network and the hotspot and joins whichever is in range.
+keeps every network it has joined and joins whichever is in range.
 
 ** 1b. Fallback access point, for networks the board does not know yet
 
@@ -55,7 +56,7 @@ Read the network password again later with
 - =ipv4.method shared= makes the board =10.42.0.1= and runs a DHCP server
   (NetworkManager's own =dnsmasq=) for the laptop.
 
-How it behaves, as tested at home:
+How it behaves, as tested:
 
 | Situation                                         | Result                                          |
 |---------------------------------------------------+-------------------------------------------------|
@@ -73,26 +74,27 @@ libraries come with the zip.
 ** 2. Logging in from the laptop
 
 The board's sshd accepts the =arduino= password, so the laptop needs no key:
-=ssh arduino@<address>= and type the password. The key installed at home
-with =ssh-copy-id= belongs to the home machine only.
+=ssh arduino@<address>= and type the password. The key installed with
+=ssh-copy-id= belongs to the Arch machine only.
 
 The first connection shows the board's host key fingerprint. Compare it with
-=ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub=, run on the board at home.
+=ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub=, run on the board
+beforehand (over adb).
 
-** 3. Test the hotspot at home
+** 3. Test the hotspot while the board is still on USB
 
-Join both the home machine and the board to the hotspot (with the board on
+Join both the Arch machine and the board to the hotspot (with the board on
 USB, =adb shell nmcli con up "<hotspot SSID>"=, saved in step 1) and run
 =ssh arduino@<board address on the hotspot>=. Some routers and hotspots stop
-their Wi-Fi clients from reaching each other; finding that out at home is
-cheaper than at work.
+their Wi-Fi clients from reaching each other; finding that out now is
+cheaper than finding it out with only the Windows laptop at hand.
 
 ** 4. Note the board's addresses
 
 =ssh unoq hostname -I= while on the hotspot shows the address the laptop will
 use. Hotspots usually hand out the same address to the same device again.
 
-* Daily use at work
+* Daily use from the Windows laptop
 
 1. Turn on the phone hotspot; join it from the laptop; power the board (USB-C
    from the laptop or a phone charger: only power is needed). Wait about 30 s.
@@ -103,7 +105,7 @@ use. Hotspots usually hand out the same address to the same device again.
    ssh arduino@<board address>
    #+end_src
    The address is in the phone's list of hotspot clients, or try
-   =ssh arduino@uno-q.local= (mDNS often does not work on hotspots).
+   =ssh arduino@uno-q.local= (mDNS often fails on hotspots).
 3. On the board:
    #+begin_src bash
    cd ~/ArduinoApps/unoq-fpga-spi
@@ -140,7 +142,8 @@ Use =scp= from PowerShell if a file has to come from the laptop
 then stop and start the app as above.
 
 Changes made on the board live only in its installed copy, and the next
-=deploy.sh= replaces that copy. Bring them home first and commit them there:
+=deploy.sh= replaces that copy. Copy them to the Arch machine first and commit
+them there:
 =scp unoq:ArduinoApps/unoq-fpga-spi/python/data.csv app/python/=.
 
 * Failure modes
@@ -150,9 +153,9 @@ Changes made on the board live only in its installed copy, and the next
 | =uno-q.local= does not resolve     | Use the address from the hotspot's client list                      |
 | ssh times out                      | Laptop on a corporate VPN: disconnect it for the session.           |
 |                                    | Hotspot isolating clients: switch band or try another phone         |
-| Board does not join the hotspot    | It was not added at home (step 1), or the hotspot is 5 GHz only.    |
+| Board does not join the hotspot    | It was not added beforehand (step 1), or the hotspot is 5 GHz only. |
 |                                    | Use the fallback access point (=unoq-setup=) to add it              |
-| Board on =unoq-setup= at home      | The home network was down when Wi-Fi started; the AP does not give  |
-|                                    | way by itself. =nmcli con up <home network>= over adb, or reboot    |
+| Board on =unoq-setup= with a saved | That network was down when Wi-Fi started; the AP does not give      |
+| network in range                   | way by itself. =nmcli con up <network>= over adb, or reboot         |
 | ADB as a fallback                  | Needs Google's platform-tools zip on the laptop, which IT may       |
 |                                    | block; use it only where that is allowed                            |

@@ -2,7 +2,7 @@
 /tests/               export-ignore
 /tools/               export-ignore
 /pytest.ini           export-ignore
-/docs/setup-home.org  export-ignore
-/docs/setup-work.org  export-ignore
+/docs/setup-arch-linux.org  export-ignore
+/docs/setup-windows.org     export-ignore
 /.gitignore           export-ignore
 /.gitattributes       export-ignore

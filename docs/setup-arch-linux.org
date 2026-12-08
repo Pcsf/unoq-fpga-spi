@@ -1,4 +1,4 @@
-#+TITLE: Setup from scratch: home (Arch Linux / Omarchy)
+#+TITLE: Setup from scratch: Arch Linux / Omarchy
 
 The project lives on the Arch machine and is edited and committed there. The
 board receives it the same way anyone else does: as the release zip, built by
@@ -16,10 +16,10 @@ user password you know, connected to the Arch machine by USB-C.
   bootstrap path.
 - *Wi-Fi* gives the board internet. The app does not need it: the libraries
   the first build would download ship in the zip (=offline/=). Wi-Fi is for
-  the work setup's ssh and for apt (an optional editor). The board ships
-  with no saved Wi-Fi.
-- *SSH* is what =tools/deploy.sh= uses. At home it runs through ADB
-  (=adb forward=), not over Wi-Fi, because many home routers isolate wireless
+  ssh from the Windows laptop (=setup-windows.org=) and for apt (an optional
+  editor). The board ships with no saved Wi-Fi.
+- *SSH* is what =tools/deploy.sh= uses. From the Arch machine it runs through
+  ADB (=adb forward=), not over Wi-Fi, because many routers isolate wireless
   clients from each other: on the reference setup the board reached the router
   and the internet, but neither machine could resolve the other's ARP entry.
 - *arduino-app-cli* on the board builds the sketch, flashes the MCU and runs
@@ -49,8 +49,7 @@ adb shell             # a shell as user arduino
 
 Two ADB quirks on this board:
 
-- =adb shell= starts in =/=, not in the home directory. Use absolute paths or
-  =cd ~= first.
+- =adb shell= starts in =/=, not in =~=. Use absolute paths or =cd ~= first.
 - ADB sets =TMPDIR=/data/local/tmp= (an Android path that does not exist on
   Debian). =arduino-cli= then fails with =stat /data/local/tmp: no such file or
   directory=. Run =export TMPDIR=/tmp= first in any ADB session that builds.
@@ -64,7 +63,8 @@ adb shell -t nmcli --ask dev wifi connect "<SSID>"
 
 =--ask= prompts for the password, so it never lands in shell history. No sudo
 is needed. NetworkManager remembers every network it has joined, so also add
-the phone hotspot used at work (see =setup-work.org=) while you are here.
+the phone hotspot the Windows laptop will use (see =setup-windows.org=) while
+you are here.
 
 Check: =adb shell hostname -I= shows an address besides =172.17.0.1= (Docker).
 
@@ -87,8 +87,8 @@ fail with =404 Not Found=. =--no-install-recommends= keeps out a mail server
 On a board where the =arduino= password has expired, the first =sudo= asks
 for the current password and then forces a new one (it rejects short ones).
 
-=emacs-nox= is optional: an editor for changing the installed app at work
-(=nano= is preinstalled). The app itself needs nothing from apt.
+=emacs-nox= is optional: an editor for changing the installed app on the
+board (=nano= is preinstalled). The app itself needs nothing from apt.
 
 * 5. SSH over USB
 
@@ -117,7 +117,7 @@ Check: =ssh unoq true= returns without a password prompt.
 
 * 6. The project folder
 
-Work in your git working copy of the project. Starting from a release zip
+Use your git working copy of the project. Starting from a release zip
 instead, unzip it and turn it into a repository first, since the release
 tools build from the committed tree:
 
@@ -137,8 +137,8 @@ tools/deploy.sh       # commit first: it refuses a dirty tree
 ssh unoq 'arduino-app-cli app logs ~/ArduinoApps/unoq-fpga-spi --follow'
 #+end_src
 
-=deploy.sh= builds the release zip (=dist/unoq-fpga-spi-<commit>.zip=) from
-the committed tree, copies it to the board and runs its =install.sh=, exactly
+=deploy.sh= builds the release zip (=dist/unoq-fpga-spi-<version>.zip=, the
+version being what =git describe= prints) from the committed tree, copies it to the board and runs its =install.sh=, exactly
 what a recipient of the zip does: it copies the app to
 =~/ArduinoApps/unoq-fpga-spi=, makes it the default app, compiles the sketch,
 flashes the MCU, starts the Python side and waits for the stream report. It
