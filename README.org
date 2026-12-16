@@ -272,8 +272,8 @@ Proven with these versions:
 * Hardware status
 
 The burst count (stop after N bursts, =send= for another run) was added
-after most of these checks. The rows on =tools/deploy.sh=, the release zip,
-the install with no internet and the stream rate were last verified with the
+after most of these checks. The rows on the release zip through adb, the
+install with no internet and the stream rate were last verified with the
 continuous stream that came before it.
 
 | Check                                                   | Status                                    |
@@ -286,7 +286,7 @@ continuous stream that came before it.
 | Request left while the app was down                     | verified: dropped at the start, which sent the default 100 |
 | Sketch builds and the app starts via =arduino-app-cli=  | verified on the board                     |
 | =pytest= on the host                                    | 62 passed                                 |
-| Deploy from Arch Linux: =tools/deploy.sh= (zip over ssh) | verified: zip, copy, install, stream report |
+| Deploy from Arch Linux: =tools/deploy.sh= (zip over ssh) | verified: zip, copy, install, report of the first run; =send= served afterwards |
 | Words above 0x7FFFFFFF survive the Bridge into MCU RAM  | verified: readback of 0xFFFFFFFF, 0x80000000 and 1000 random words |
 | Windows laptop: ssh over a phone hotspot                | not yet tested                            |
 | Fallback access point =unoq-setup= (docs/setup-windows.org) | verified: AP only when no saved network, falls back after a failed switch (Wi-Fi restarts); a Windows laptop joined, got DHCP and logged in over ssh; a power-up with a saved Wi-Fi network in range joined it, never the AP |
