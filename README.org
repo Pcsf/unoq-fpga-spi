@@ -1,8 +1,9 @@
 #+TITLE: unoq-fpga-spi
 
 Send an array of 32-bit words, read from a text/CSV file, to an FPGA over SPI
-and repeat it 5000 times per second for as long as the app runs, using an
-Arduino UNO Q (ABX00162). SCK is 5 MHz. Word 2 of the array is a frame
+a set number of times (100 by default) at 5000 per second, then wait for the
+next request, using an Arduino UNO Q (ABX00162). SCK is 5 MHz. Word 2 of the
+array is a frame
 counter: the MCU sends the file's value in the first burst and adds one in
 every burst after it.
 
@@ -23,18 +24,29 @@ otherwise download. Nothing has to be installed on the board with =apt=.
    cd ~ && unzip -o unoq-fpga-spi-*.zip && unoq-fpga-spi/install.sh
    #+end_src
    It builds the sketch, flashes the MCU, starts the app, makes it start at
-   every power-up, and ends with =install: OK: Streaming: ...=.
+   every power-up, and ends with =install: OK: Sent: 100 bursts ...=.
 3. Wire the FPGA as in [[file:docs/wiring.org]] (D10-D13 and GND; 3.3 V).
 
-From then on the board streams the array at every power-up and the green
-LED blinks while it does. To send different data, edit
-=~/ArduinoApps/unoq-fpga-spi/python/data.csv= on the board (or replace
-=app/python/data.csv= before running =install.sh=), then:
+From then on the board sends 100 bursts at every power-up (one burst is the
+whole array), and the app stays up, waiting; the green LED blinks while it
+does. To send again, on the board:
 #+begin_src text
-arduino-app-cli app stop ~/ArduinoApps/unoq-fpga-spi
-arduino-app-cli app start ~/ArduinoApps/unoq-fpga-spi
+~/ArduinoApps/unoq-fpga-spi/send        # the default, 100 bursts
+~/ArduinoApps/unoq-fpga-spi/send 250    # 250 bursts, in this run only
 #+end_src
-To stop starting it at power-up: =arduino-app-cli properties set default none=.
+=send= does not restart the app: it leaves the request in
+=python/count.txt=, which the running app takes within half a second, and
+prints the report the app writes to =python/result.txt=. A run of 100 bursts
+takes under a second from the command. Every run reads =data.csv= again and
+starts the
+frame counter at the file's value. The default is =DEFAULT_BURSTS= in
+=python/main.py=; a change there needs an app restart
+(=arduino-app-cli app stop=, then =app start=, with the app's path).
+
+To send different data, edit =~/ArduinoApps/unoq-fpga-spi/python/data.csv= on
+the board (or replace =app/python/data.csv= before running =install.sh=),
+then run =send=. To stop starting it at power-up:
+=arduino-app-cli properties set default none=.
 
 ** Reaching the board over its own Wi-Fi (optional)
 
@@ -87,18 +99,29 @@ arguments with msgpack, the router forwards them over a UART to the sketch,
 which registered that name with =Bridge.provide=, and the return value comes
 back the same way.
 
-Each run:
+The app runs once with the default count when it starts, then once for every
+request: it looks for =python/count.txt= twice a second and removes the file
+when it takes it (an empty file asks for the default count). A request left
+while the app was down is dropped at the start. A run that fails logs an
+=ERROR= line and the app keeps waiting. Each run:
 
-1. parse =app/python/data.csv= (a parse error stops here, before the MCU is touched);
+1. parse =app/python/data.csv= (an error stops here, before the MCU is
+   touched);
 2. wait for the MCU (up to 15 s after boot);
 3. load the words, then check the word count and read back the first and last words;
-4. send one burst and check, over the =last_counter= RPC, that it carried
-   word 2's value from the file; with =LOOPBACK = True= (D11 jumpered to
-   D12, no FPGA) also compare MISO with what was sent;
-5. start the stream: the MCU repeats the burst =RATE_HZ= times per second
-   (=main.py=, default 5000) and the log reports the measured rate;
-6. keep running, sending a heartbeat to the MCU once a second. The stream and
-   the heartbeat LED stop about 3 s after the heartbeats do.
+4. start the stream: the MCU sends the first burst at once and the others
+   =RATE_HZ= per second (=main.py=, default 5000), and stops by itself after
+   the last one;
+5. wait until the MCU reports the last burst, sending it a heartbeat every
+   0.2 s. The stream pauses about 3 s after the heartbeats stop;
+6. check, over the =last_counter= RPC, that the last burst carried word 2's
+   value from the file plus the count minus one; with =LOOPBACK = True= (D11
+   jumpered to D12, no FPGA) also compare MISO with what that burst sent (a
+   difference fails the run);
+7. log the report (bursts sent, missed periods, counter range) and write it
+   to =python/result.txt=, where =send= and =install.sh= read it.
+
+Between runs the app sends the heartbeat twice a second.
 
 * Stream timing
 
@@ -112,45 +135,55 @@ are held low between bursts.
 | Burst of the 18-word example | 119 us (115.2 us of clocking + ~4 us overhead)     |
 | Period at 5000/s             | 200 us, bursts start on the 100 us kernel tick     |
 | Longest array at 5000/s      | about 30 words (1.6 us per byte + ~4 us per burst) |
-| Measured rate                | 4976-4983/s on the Linux clock (1 s windows), 0 missed periods |
+| Measured rate, continuous stream | 4976-4983/s on the Linux clock (1 s windows), 0 missed periods |
 
-The rate is exact on the MCU's clock: with no missed periods, the counters
+The measured rate is from the continuous stream this app sent before it got
+a burst count; a counted run reports the missed periods, not the rate. The
+rate is exact on the MCU's clock: with no missed periods, the counters
 put the MCU's clock about 0.26 % slow against Linux's (derived from the
-counters, not measured directly). In the first second or two after a start
-some periods are missed (439 in one run, none afterwards); the cause is not
-known yet.
+counters, not measured directly). With the continuous stream, some periods
+were missed in the first second or two after a start (439 in one run, none
+afterwards); the cause is not known. A counted run reports the periods
+missed over the whole run: 0 in 44 runs of 1 to 20000 bursts. A missed
+period delays bursts; it does not drop one.
 
-If a burst does not fit in the period the app stops with a message naming
+=start_stream= wakes the stream thread itself. Left to its 1 ms idle sleep,
+the thread reached its first deadline up to 900 us late, so the second burst
+of a stream came up to four periods late (measured: 0 to 4 missed periods per
+run, all of them at that first deadline).
+
+If a burst does not fit in the period the run fails with a message naming
 both times; lower =RATE_HZ= or the word count.
 
 * Frame counter
 
 Word 2 of the file (index 1) is the counter's start value. The first burst
-after the app starts carries that value, and every burst after it carries one
-more, wrapping from 0xFFFFFFFF to 0. The other words are sent as in the file.
+of a run carries that value, and every burst after it carries one more,
+wrapping from 0xFFFFFFFF to 0. The other words are sent as in the file.
 
 - It counts bursts sent, not periods: a missed period skips no value, so
   consecutive bursts always differ by one.
-- Before the stream, the app sends one check burst and =start_stream= sends
-  one to time the burst; both count. With the example file the FPGA sees 1,
-  2, then 3, 4, ... from the stream.
-- Every app start (and every new load) begins again at the file's value.
+- =start_stream= sends the first burst itself, to time it; it is one of the
+  requested bursts. With the example file and 100 bursts the FPGA sees 1 to
+  100.
+- Every run loads the file again and begins at the file's value.
 - =read_word= returns the file's value, not the counter; =last_counter= returns
   the value of the last burst sent.
 - A one-word file has no counter. The position is =COUNTER_WORD= in
   =sketch.ino=.
 
-On the board the counter was read while streaming: it always equalled
-2 + =stream_bursts=, and advanced by about 5000 per second.
+After the last burst the app checks that the counter equals the file's value
+plus the burst count minus one.
 
 * Heartbeat LED
 
 The green element of RGB LED 3 (the MCU-side RGB LED, see the pinout) blinks
 at 1 Hz while the app runs, and goes dark about 3 s after it stops. The
-Python side sends a =heartbeat= RPC every second and the sketch blinks only
-while those keep arriving, so the LED shows the whole chain is alive: Linux
-app, Bridge and MCU. The sketch alone, which keeps running from flash after
-the app stops, does not light it.
+Python side sends a =heartbeat= RPC at least twice a second, during a run
+and between runs, and the sketch blinks only while those keep arriving, so
+the LED shows the whole chain is alive and =send= will be served: Linux app,
+Bridge and MCU. The sketch alone, which keeps running from flash after the
+app stops, does not light it.
 
 A steady blue light next to it is Linux's Bluetooth power LED (=blue:bt=,
 RGB LED 2) and says nothing about the app.
@@ -175,9 +208,10 @@ the frame counter's start value (see Frame counter). The example
 | =install.sh=             | run on the board: install, start at power-up, start now, check |
 | =app/=                   | the App Lab app; =app.yaml= and =sketch.yaml= were generated on the board |
 | =app/sketch/sketch.ino=  | MCU: buffer, frame counter, SPI burst, stream thread, heartbeat LED, RPCs |
+| =app/send=               | run on the board: ask the running app for one more run of N bursts, show its report |
 | =app/python/main.py=     | Linux entry point: wires the steps to =Bridge.call=        |
 | =app/python/loader.py=   | RPC sequences (wait, load, check, send, stream, heartbeat), testable off-board |
-| =app/python/words.py=    | payload parser, no Arduino imports                         |
+| =app/python/words.py=    | payload parser, request and result files, no Arduino imports |
 | =app/python/data.csv=    | example payload                                            |
 | =tests/=                 | pytest suite (parser, and loader against a fake MCU)       |
 | =tools/deploy.sh=        | Arch Linux: build the release zip, copy it to the board, install |
@@ -208,8 +242,8 @@ carries neither the tests nor the two setup guides.
 | =last_counter=    | none     | frame counter sent in the last burst, or -1 if none since the load |
 | =spi_hz=          | none     | SCK frequency in Hz                            |
 | =heartbeat=       | none     | =0=; keeps the LED blinking and the stream running for 3 s |
-| =start_stream=    | rate (/s) | period in us, or minus the burst time in us if a burst does not fit; -1 if the rate is 0 or nothing is loaded |
-| =stream_bursts=   | none     | bursts sent since the stream started           |
+| =start_stream=    | rate (/s), count | sends count bursts, then stops; period in us, or minus the burst time in us if a burst does not fit; -1 if the rate or the count is 0 or nothing is loaded |
+| =stream_bursts=   | none     | bursts sent by the last =start_stream=, its first one included |
 | =stream_overruns= | none     | periods missed since the stream started        |
 | =burst_time_us=   | none     | duration of the last burst                     |
 
@@ -237,10 +271,21 @@ Proven with these versions:
 
 * Hardware status
 
+The burst count (stop after N bursts, =send= for another run) was added
+after most of these checks. The rows on =tools/deploy.sh=, the release zip,
+the install with no internet and the stream rate were last verified with the
+continuous stream that came before it.
+
 | Check                                                   | Status                                    |
 |---------------------------------------------------------+-------------------------------------------|
+| Counted run at app start: 100 bursts, then the app waits | verified: =install.sh= (from a copy of the tree over ssh) and a plain =app start= both reported 100 bursts, counter 1 to 100 |
+| =send [COUNT]= to the running app, no restart           | verified: default, 1, 2, 5, 250, 1000 and 20000 bursts, each with the counter ending at start + count - 1; 0.6 to 0.9 s per command up to 250 bursts, 4.9 s for 20000; 30 in a row with the app log past the 100 lines =app logs= returns |
+| =send= refusals                                         | verified: count 0 logs an error and the app keeps running; a stopped app is reported after 5 s; the request file is removed in both cases |
+| Missed periods in a counted run                         | measured: 0 in 44 runs of 1 to 20000 bursts |
+| GPIO speed of SCK, MOSI and CS (=SPI_PIN_SPEED=)        | verified in the GPIO register: all three follow the constant (tried 0 and 2), other pins untouched; edges not seen on a scope |
+| Request left while the app was down                     | verified: dropped at the start, which sent the default 100 |
 | Sketch builds and the app starts via =arduino-app-cli=  | verified on the board                     |
-| =pytest= on the host                                    | 48 passed                                 |
+| =pytest= on the host                                    | 62 passed                                 |
 | Deploy from Arch Linux: =tools/deploy.sh= (zip over ssh) | verified: zip, copy, install, stream report |
 | Words above 0x7FFFFFFF survive the Bridge into MCU RAM  | verified: readback of 0xFFFFFFFF, 0x80000000 and 1000 random words |
 | Windows laptop: ssh over a phone hotspot                | not yet tested                            |
@@ -250,10 +295,10 @@ Proven with these versions:
 | Release zip installed through adb, as a recipient would | verified: =install.sh= reports the stream; a second run reinstalls cleanly |
 | =install.sh --with-ap=                                  | verified: AP profile created (or kept) as intended; the sudo step that enables ssh not re-run here |
 | Install with no internet at all                         | verified: Wi-Fi off, library cache empty; restored copies identical, 4984/s |
-| App starts by itself at power-up (default app)          | verified: container up ~60 s after power-on, streaming 4990/s, 0 missed |
+| App starts by itself at power-up (default app)          | verified with a power cycle: within 2 minutes of power-on the app had sent the default 100 bursts (0 missed periods, loopback PASS), a request left before the power-off was dropped, and a =send= afterwards was served |
 | Heartbeat LED blinks while the app runs                 | seen blinking, and off after =app stop=   |
-| Loopback over D11-D12 (MOSI -> MISO)                    | available (=LOOPBACK = True=, see docs/wiring.org); passed at 10 MHz before the frame counter, not re-run since |
-| Frame counter in word 2                                 | verified over RPC: first burst carries the file value, then +1 per burst with no gaps; not seen on the wire |
+| Loopback over D11-D12 (MOSI -> MISO)                    | verified at 5 MHz with the frame counter (=LOOPBACK = True=, see docs/wiring.org): PASS on the last burst of every run of 1 to 20000 bursts |
+| Frame counter in word 2                                 | verified over RPC: the last burst of a run carries the file value + count - 1; not seen on the wire |
 | SCK 5 MHz, Mode 0, MSB first                            | the 119 us burst of 18 words matches 5 MHz (10 MHz would take ~61 us); not seen on a scope |
 | CS framing and SCK continuity within a burst            | burst time matches continuous clocking; not seen on a scope |
 | Stream at 5000/s while the app runs                     | measured: 4976-4983/s (Linux clock, 1 s windows), 0 missed periods |

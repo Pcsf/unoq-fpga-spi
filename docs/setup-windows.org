@@ -98,8 +98,9 @@ use. Hotspots usually hand out the same address to the same device again.
 
 1. Turn on the phone hotspot; join it from the laptop; power the board (USB-C
    from the laptop or a phone charger: only power is needed). Wait about 30 s.
-   The app is the board's default app, so it starts by itself; the green
-   heartbeat LED blinks once it runs (about a minute after power-on).
+   The app is the board's default app, so it starts by itself, sends 100
+   bursts and waits; the green heartbeat LED blinks once it runs (about a
+   minute after power-on).
 2. In PowerShell:
    #+begin_src text
    ssh arduino@<board address>
@@ -110,9 +111,8 @@ use. Hotspots usually hand out the same address to the same device again.
    #+begin_src bash
    cd ~/ArduinoApps/unoq-fpga-spi
    nano python/data.csv                     # or emacs -nw; RATE_HZ is in python/main.py
-   arduino-app-cli app stop  ~/ArduinoApps/unoq-fpga-spi
-   arduino-app-cli app start ~/ArduinoApps/unoq-fpga-spi
-   arduino-app-cli app logs  ~/ArduinoApps/unoq-fpga-spi --follow
+   ./send                                   # 100 bursts; ./send 250 for 250
+   arduino-app-cli app logs  ~/ArduinoApps/unoq-fpga-spi --tail 20
    #+end_src
 
 ** At a hotspot the board does not know yet

@@ -32,3 +32,24 @@ def read_words(path, bare_base=10):
     if not words:
         raise ValueError(f"{path.name}: no words found")
     return words
+
+
+def read_count(path, default):
+    """Bursts to send in one run: the number in the file, or default when the
+    file is empty or missing. The file is removed once read."""
+    if not path.exists():
+        return default
+    text = path.read_text().strip()
+    path.unlink()
+    if not text:
+        return default
+    if not text.isascii() or not text.isdigit() or int(text) == 0:
+        raise ValueError(f"{path.name}: burst count must be a positive integer, got '{text}'")
+    return int(text)
+
+
+def write_result(path, text):
+    """Replace the file in one step, so a reader never sees half a report."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text + "\n")
+    tmp.replace(path)

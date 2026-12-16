@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh - run ON the Arduino UNO Q, from the unzipped folder.
 # Installs the app, makes it start at every power-up, starts it now and
-# checks that it is streaming.
+# checks the report of its first run.
 #   --with-ap  also enable the ssh server and a fallback Wi-Fi access point
 #              (unoq-setup), so the board stays reachable where it knows no
 #              network. Asks for the arduino password once.
@@ -118,24 +118,21 @@ say "installed to $DEST"
 arduino-app-cli properties set default "$DEST" >/dev/null
 say "set as the default app: it starts at every power-up"
 
-# Logs survive restarts, so wait for a report newer than the ones already there.
-reports() { arduino-app-cli app logs "$DEST" --all 2>/dev/null | grep -E 'Streaming:|ERROR' || true; }
-before=$(reports | wc -l)
-
 say "building, flashing the MCU and starting (about a minute)..."
 arduino-app-cli app start "$DEST" >"$START_LOG" 2>&1 ||
   die "the app did not start; the full log is in $START_LOG"
 
+# The app writes the report of each run to this file.
 line=""
 for _ in $(seq 1 60); do
-  if [ "$(reports | wc -l)" -gt "$before" ]; then line=$(reports | tail -1); break; fi
+  if [ -e "$DEST/python/result.txt" ]; then line=$(cat "$DEST/python/result.txt"); break; fi
   sleep 1
 done
 case "$line" in
-  *Streaming:*) say "OK: ${line#*] }"
-                say "the green LED blinks while it runs; logs: arduino-app-cli app logs $DEST --follow" ;;
-  *ERROR*)      die "${line#*] }" ;;
-  *)            die "no stream report after 60 s; see: arduino-app-cli app logs $DEST" ;;
+  Sent:*)   say "OK: $line"
+            say "the green LED blinks while the app runs; to send again: $DEST/send [COUNT]" ;;
+  ERROR:*)  die "${line#ERROR: }" ;;
+  *)        die "no report after 60 s; see: arduino-app-cli app logs $DEST" ;;
 esac
 
 [ "$with_ap" = 0 ] || setup_access_point

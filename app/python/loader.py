@@ -44,19 +44,21 @@ def send_words(call, expected=None):
     return n
 
 
-def check_counter(call, words):
+def check_counter(call, words, bursts=1):
     """Word 2 is a frame counter the MCU increments every burst, starting from
-    the file's value; check the burst just sent carried that start value.
-    Returns it, or None for a one-word payload (no counter)."""
+    the file's value; check the last of the bursts sent since the load carried
+    the value that follows. Returns the start value, or None for a one-word
+    payload (no counter)."""
     if len(words) < 2:
         return None
     got = call("last_counter")
     if got < 0:
         raise LoadError("counter check: no burst sent since the last load")
-    if got != words[1]:
-        raise LoadError(f"counter started at 0x{got:08X}, expected 0x{words[1]:08X} "
-                        "(word 2 of the file)")
-    return got
+    want = (words[1] + bursts - 1) & 0xFFFFFFFF
+    if got != want:
+        raise LoadError(f"counter is 0x{got:08X} after {bursts} burst(s), expected 0x{want:08X} "
+                        f"(word 2 of the file + {bursts - 1})")
+    return words[1]
 
 
 def loopback_errors(call):
@@ -76,21 +78,29 @@ def heartbeat(call, period_s=1.0, sleep=time.sleep):
     sleep(period_s)
 
 
-def start_stream(call, rate_hz):
-    """Ask the MCU to repeat the loaded burst rate_hz times per second; returns
-    the period in us. The MCU refuses (negative burst time) if a burst cannot fit."""
+def start_stream(call, rate_hz, count):
+    """Ask the MCU to send the loaded burst count times, rate_hz per second;
+    returns the period in us. The MCU refuses (negative burst time) if a burst
+    cannot fit."""
     if rate_hz <= 0:
         raise LoadError(f"stream rate must be positive, got {rate_hz}")
-    period_us = call("start_stream", rate_hz)
+    if count <= 0:
+        raise LoadError(f"burst count must be positive, got {count}")
+    period_us = call("start_stream", rate_hz, count)
     if period_us < 0:
         raise LoadError(f"{rate_hz} bursts/s needs a burst under {1_000_000 // rate_hz} us; "
                         f"this one takes {-period_us} us. Lower the rate or the word count")
     return period_us
 
 
-def measure_stream(call, window_s=1.0, clock=time.monotonic, sleep=time.sleep):
-    """Bursts per second and missed deadlines over window_s, from the MCU's counters."""
-    b0, o0, t0 = call("stream_bursts"), call("stream_overruns"), clock()
-    sleep(window_s)
-    b1, o1, t1 = call("stream_bursts"), call("stream_overruns"), clock()
-    return (b1 - b0) / (t1 - t0), o1 - o0
+def wait_stream(call, count, rate_hz, poll_s=0.2, clock=time.monotonic, sleep=time.sleep):
+    """Keep the heartbeat going until the MCU has sent count bursts; returns the
+    periods it missed. Gives up after twice the stream's nominal time plus 5 s."""
+    deadline = clock() + 2 * count / rate_hz + 5
+    while True:
+        sent = call("stream_bursts")
+        if sent >= count:
+            return call("stream_overruns")
+        if clock() >= deadline:
+            raise LoadError(f"stream stopped at {sent} of {count} bursts")
+        heartbeat(call, period_s=poll_s, sleep=sleep)

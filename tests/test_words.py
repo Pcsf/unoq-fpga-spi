@@ -2,7 +2,7 @@ import pathlib
 
 import pytest
 
-from words import read_words
+from words import read_count, read_words, write_result
 
 DATA_CSV = pathlib.Path(__file__).parent.parent / "app" / "python" / "data.csv"
 
@@ -85,3 +85,38 @@ def test_example_payload():
     assert words[0] == 0xDEADBEEF
     assert words[1] == 1  # frame counter start
     assert 0xFFFFFFFF in words and 0x80000000 in words
+
+
+def test_count_is_the_default_without_a_file(tmp_path):
+    assert read_count(tmp_path / "count.txt", 100) == 100
+
+
+def test_count_file_is_used_for_one_run_only(tmp_path):
+    p = tmp_path / "count.txt"
+    p.write_text("250\n")
+    assert read_count(p, 100) == 250
+    assert read_count(p, 100) == 100
+
+
+def test_empty_count_file_asks_for_the_default(tmp_path):
+    p = tmp_path / "count.txt"
+    p.write_text("\n")
+    assert read_count(p, 100) == 100
+    assert not p.exists()
+
+
+@pytest.mark.parametrize("text", ["0", "-5", "many", "1.5"])
+def test_bad_count_is_an_error_and_is_not_kept(tmp_path, text):
+    p = tmp_path / "count.txt"
+    p.write_text(text)
+    with pytest.raises(ValueError, match=r"count\.txt: burst count must be a positive integer"):
+        read_count(p, 100)
+    assert not p.exists()
+
+
+def test_result_file_holds_the_report_of_the_last_run(tmp_path):
+    p = tmp_path / "result.txt"
+    write_result(p, "Sent: 100 bursts")
+    write_result(p, "ERROR: stream stopped at 40 of 100 bursts")
+    assert p.read_text() == "ERROR: stream stopped at 40 of 100 bursts\n"
+    assert list(tmp_path.iterdir()) == [p]

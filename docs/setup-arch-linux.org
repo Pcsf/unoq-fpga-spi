@@ -141,7 +141,8 @@ ssh unoq 'arduino-app-cli app logs ~/ArduinoApps/unoq-fpga-spi --follow'
 version being what =git describe= prints) from the committed tree, copies it to the board and runs its =install.sh=, exactly
 what a recipient of the zip does: it copies the app to
 =~/ArduinoApps/unoq-fpga-spi=, makes it the default app, compiles the sketch,
-flashes the MCU, starts the Python side and waits for the stream report. It
+flashes the MCU, starts the Python side and waits for the report of its
+first run. It
 takes about a minute. Another board: =BOARD_HOST=user@address tools/deploy.sh=.
 
 To hand the project to someone else, =tools/make-release.sh= builds the same
@@ -151,6 +152,7 @@ App commands on the board (=arduino-app-cli= 0.6.6):
 
 | Command                                   | Does                                        |
 |-------------------------------------------+---------------------------------------------|
+| =<app_path>/send [COUNT]=                 | ask the running app for one more run of COUNT bursts (default 100), show its report |
 | =arduino-app-cli app start <app_path>=    | build, flash, start                         |
 | =arduino-app-cli app stop <app_path>=     | stop (exits 0 if it was not running)        |
 | =arduino-app-cli app logs <app_path>=     | Python output (=--follow=, =--tail N=)      |
@@ -172,9 +174,11 @@ ssh unoq arduino-app-cli properties get default                               # 
 #+end_src
 
 With a default app set, the board sends the payload on D10-D13 at every
-power-up, whether or not the FPGA is connected. Verified with a power cycle:
-about a minute after power-on =ssh unoq docker ps= lists
-=unoq-fpga-spi-main-1=, started by nobody, and its log reports the stream.
+power-up (100 bursts, then it waits for =send=), whether or not the FPGA is
+connected.
+Verified with a power cycle: within 2 minutes of power-on the app, started
+by nobody, had written its report of 100 bursts to =python/result.txt=, and
+=arduino-app-cli app list= showed it running.
 
 The heartbeat LED (see the README) shows whether the app is running.
 

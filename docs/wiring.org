@@ -68,6 +68,10 @@ SPI2 to D10-D13; the JSPI pins only appear in the =sleep= state. Use D10-D13.
   hardware chip select, but the sketch's =pinMode(CS_PIN, OUTPUT)= wins: the
   register shows PB9 in output mode, so the sketch controls CS. The CS timing
   around the burst has not been seen on a scope yet.
+- *SCK has the fastest edges, MOSI and CS the slowest.* As the core leaves
+  them, the GPIO speed setting (OSPEEDR) is 3 for PB13 (SCK) and 0 for PB15
+  (MOSI) and PB9 (CS); read from the register. =set_spi_pin_speed()= in the
+  sketch gives all three =SPI_PIN_SPEED= (0, the slowest edges).
 - *The Zephyr SPI driver is too slow for the stream.* It handles one byte per
   interrupt, leaving ~2.4 us of dead time after every byte (591 us for a
   36-word burst at 5 MHz), and it keeps the clock of its first transfer:
@@ -107,8 +111,7 @@ on a free-running clock: neither waveform has been seen on a scope yet.
 
 A loopback check is available: with the FPGA disconnected, jumper D11 (MOSI)
 to D12 (MISO), set =LOOPBACK = True= in =app/python/main.py= and start the
-app. The log then reports =Loopback (single burst): PASS= or
-=FAIL (N bytes differ)=, and the same again as =Loopback (while streaming)=,
-comparing every byte read back on MISO with what the burst sent (frame
-counter included). It checks the path file -> Bridge -> MCU buffer -> SPI
-pins without a scope.
+app. Every run then compares each byte its last burst read back on MISO with
+what it sent (frame counter included): the report ends with =loopback PASS=,
+or the run fails with =ERROR: loopback: N bytes differ in the last burst=.
+It checks the path file -> Bridge -> MCU buffer -> SPI pins without a scope.

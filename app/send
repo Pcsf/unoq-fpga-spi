@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# send - ask the running app on the UNO Q for one more run.
+#   send         the default number of bursts (DEFAULT_BURSTS in python/main.py)
+#   send COUNT   COUNT bursts, in this run only
+set -euo pipefail
+
+APP="$(cd "$(dirname "$0")" && pwd)"
+REQUEST="$APP/python/count.txt"
+RESULT="$APP/python/result.txt"
+
+die() { printf 'send: ERROR: %s\n' "$*" >&2; exit 1; }
+
+[ $# -le 1 ] || die "usage: send [COUNT]"
+case "${1:-}" in
+  *[!0-9]*) die "COUNT must be a positive integer, got '$1'" ;;
+esac
+
+rm -f "$RESULT"
+
+# Renamed into place, so the app never reads a half-written request.
+trap 'rm -f "$REQUEST" "$REQUEST.tmp"' EXIT
+echo "${1:-}" >"$REQUEST.tmp"
+mv "$REQUEST.tmp" "$REQUEST"
+
+# The app removes the request when it takes it.
+for _ in $(seq 1 50); do
+  [ -e "$REQUEST" ] || break
+  sleep 0.1
+done
+[ ! -e "$REQUEST" ] ||
+  die "the app did not take the request within 5 s: it is in a long run, or not running
+  (start it with: arduino-app-cli app start $APP)"
+
+echo "send: sending (Ctrl-C stops waiting, not the run)..."
+while [ ! -e "$RESULT" ]; do sleep 0.1; done
+line=$(cat "$RESULT")
+case "$line" in
+  Sent:*) echo "send: OK: $line" ;;
+  *)      die "${line#ERROR: }" ;;
+esac

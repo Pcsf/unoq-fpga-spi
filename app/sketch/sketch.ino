@@ -1,8 +1,8 @@
 // sketch.ino - STM32U585 (MCU) side of the Arduino UNO Q
 // Receives 32-bit words from Linux over Bridge and clocks them out to an FPGA
 // on the header SPI (SPI2): D10 = CS, D11 = MOSI, D12 = MISO, D13 = SCK, 3.3 V logic.
-// The burst is then repeated at a fixed rate for as long as the Linux app runs;
-// word 2 of each burst is a frame counter that goes up by one every burst.
+// The burst is then sent a requested number of times at a fixed rate; word 2
+// of each burst is a frame counter that goes up by one every burst.
 
 #include <Arduino_RouterBridge.h>
 #include <zephyr/kernel.h>
@@ -24,6 +24,10 @@ constexpr uint32_t SPI_HZ        = SPI_KERNEL_HZ >> (SPI_MBR + 1);
 static_assert(DT_PROP(DT_NODELABEL(rcc), ahb_prescaler) == 1 &&
               DT_PROP(DT_NODELABEL(rcc), apb1_prescaler) == 1, "SPI_HZ assumes PCLK1 == SYSCLK");
 static_assert(SPI_HZ == 5000000, "SCK is expected to be 5 MHz");
+
+// GPIO output speed of SCK, MOSI and CS (OSPEEDR field: 0 = low, 1 = medium,
+// 2 = high, 3 = very high). It sets the edge rate on the wire.
+constexpr uint32_t SPI_PIN_SPEED = 0;
 
 constexpr uint32_t POLLS_PER_WORD = 10000;  // abandon a burst after this many FIFO polls per word
 
@@ -49,6 +53,7 @@ static volatile uint32_t last_beat_ms = 0;
 static volatile bool     beat_seen    = false;
 
 static volatile uint32_t stream_period_us = 0;  // 0 = not streaming
+static volatile uint32_t stream_left = 0;       // bursts the stream still has to send
 static int64_t next_burst_us = 0;          // deadline on the kernel uptime clock
 static volatile uint32_t stream_bursts = 0;
 static volatile uint32_t stream_overruns = 0;   // periods missed because a burst started late
@@ -219,21 +224,28 @@ int send_words() {
   return (int)n_words;
 }
 
-// Repeats the burst rate_hz times per second while heartbeats keep arriving.
-// Returns the period in us, or minus the measured burst time in us when one
-// burst does not fit in a period (nothing is started then).
-int start_stream(uint32_t rate_hz) {
-  if (rate_hz == 0 || n_words == 0) return -1;
+// Sends count bursts, rate_hz per second: the first one now, the rest from the
+// stream thread while heartbeats keep arriving. Returns the period in us, or
+// minus the measured burst time in us when one burst does not fit in a period
+// (only that first burst is sent then).
+int start_stream(uint32_t rate_hz, uint32_t count) {
+  if (rate_hz == 0 || count == 0 || n_words == 0) return -1;
   const uint32_t period = 1000000 / rate_hz;
+  stream_period_us = 0;
   k_mutex_lock(&spi_lock, K_FOREVER);
   burst();
   k_mutex_unlock(&spi_lock);
   if (burst_us >= period) return -(int)burst_us;
-  stream_bursts = 0;
+  stream_bursts = 1;
   stream_overruns = 0;
+  stream_left = count - 1;
   heartbeat();
   next_burst_us = uptime_us() + period;
-  stream_period_us = period;
+  if (stream_left != 0) {
+    stream_period_us = period;
+    // Out of its 1 ms idle sleep now, or it wakes after the first deadline.
+    k_wakeup(&stream_thread_data);
+  }
   return (int)period;
 }
 
@@ -295,10 +307,22 @@ static void claim_mosi_pin() {
   *moder = (*moder & ~(0x3u << (line * 2))) | (0x2u << (line * 2));  // alternate function mode
 }
 
+// After the pins are configured: configuring a pin writes its speed too.
+static void set_spi_pin_speed() {
+  constexpr uint32_t LINES[] = {13, 15, 9};  // PB13 = SCK (D13), PB15 = MOSI (D11), PB9 = CS (D10)
+  volatile uint32_t *ospeedr = (volatile uint32_t *)(DT_REG_ADDR(DT_NODELABEL(gpiob)) + 0x08);
+  uint32_t v = *ospeedr;
+  for (const uint32_t line : LINES) {
+    v = (v & ~(0x3u << (line * 2))) | (SPI_PIN_SPEED << (line * 2));
+  }
+  *ospeedr = v;
+}
+
 void setup() {
   claim_mosi_pin();
   pinMode(CS_PIN, OUTPUT);
   digitalWrite(CS_PIN, HIGH);
+  set_spi_pin_speed();
   pinMode(HEARTBEAT_LED, OUTPUT);
   digitalWrite(HEARTBEAT_LED, HIGH);
   spi_init();
@@ -345,6 +369,7 @@ static void stream_thread(void *, void *, void *) {
     if (stream_period_us != 0) {
       burst();
       stream_bursts++;
+      if (--stream_left == 0) stream_period_us = 0;
     }
     k_mutex_unlock(&spi_lock);
     next_burst_us += period;
